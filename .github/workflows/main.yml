@@ -1,10 +1,8 @@
 name: Build Android APK
-
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,18 +16,12 @@ jobs:
         with:
           channel: 'stable'
       - run: |
-          mkdir -p /tmp/mycode
-          find . -name "db.dart" -exec cp {} /tmp/mycode/db.dart \;
-          find . -name "main.dart" -exec cp {} /tmp/mycode/main.dart \;
-          cp pubspec.yaml /tmp/mycode/pubspec.yaml
-          rm -rf lib/lib
-          flutter create --platforms=android .
-          cp /tmp/mycode/pubspec.yaml pubspec.yaml
-          cp /tmp/mycode/db.dart lib/db.dart
-          cp /tmp/mycode/main.dart lib/main.dart
-          flutter pub get
-          flutter build apk --release
+          flutter create --platforms=android wms_app
+          cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'pubspec.yaml' -print | head -n 1)" wms_app/pubspec.yaml
+          cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'db.dart' -print | head -n 1)" wms_app/lib/db.dart
+          cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'main.dart' -print | head -n 1)" wms_app/lib/main.dart
+          cd wms_app && flutter pub get && flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: wms-offline-stock-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: wms_app/build/app/outputs/flutter-apk/app-release.apk
