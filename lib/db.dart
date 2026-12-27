@@ -8,7 +8,6 @@ import 'package:sqflite/sqflite.dart';
 import 'package:xml/xml.dart';
 
 const rooms = {'CR1': 'CR1 (C1)', 'CR2': 'CR2 (C2)', 'D1': 'D1 (Dry 1)'};
-const floors = ['ALL', '0', '1', '2', '3', '4', '5'];
 const newBat = '__NEW__';
 
 String normRoom(String s) {
@@ -19,77 +18,84 @@ String normRoom(String s) {
   return v;
 }
 
+int natCmp(String a, String b) {
+  final re = RegExp(r'(\d+|\D+)');
+  final ap = re.allMatches(a).map((m) => m.group(0) ?? '').toList();
+  final bp = re.allMatches(b).map((m) => m.group(0) ?? '').toList();
+  final n = ap.length < bp.length ? ap.length : bp.length;
+  for (int i = 0; i < n; i++) {
+    final an = int.tryParse(ap[i]), bn = int.tryParse(bp[i]);
+    if (an != null && bn != null && an != bn) return an.compareTo(bn);
+    final c = ap[i].compareTo(bp[i]);
+    if (c != 0) return c;
+  }
+  return ap.length.compareTo(bp.length);
+}
+
 class Db {
   static Database? _d;
   static Future<Database> get get async => _d ??= await openDatabase(
     p.join(await getDatabasesPath(), 'wms_v3.db'),
-    version: 1,
-    onCreate: (d, _) => d.execute(
-      'CREATE TABLE s (id INTEGER PRIMARY KEY AUTOINCREMENT, rm TEXT, fl TEXT, loc TEXT, sku TEXT, bat TEXT, qty REAL, ok TEXT, psku TEXT, pbat TEXT, pqty REAL, chk INTEGER DEFAULT 0, exp INTEGER DEFAULT 0)',
-    ),
+    version: 2,
+    onCreate: (d, _) => d.execute('CREATE TABLE s (id INTEGER PRIMARY KEY AUTOINCREMENT, rm TEXT, fl TEXT, loc TEXT, sku TEXT, dsc TEXT, bat TEXT, qty REAL, ok TEXT, psku TEXT, pbat TEXT, pqty REAL, chk INTEGER DEFAULT 0, exp INTEGER DEFAULT 0)'),
+    onUpgrade: (d, oldV, _) async { if (oldV < 2) await d.execute('ALTER TABLE s ADD COLUMN dsc TEXT'); },
   );
 
   static int _colIdx(String ref) {
     int col = 0;
     for (final ch in ref.toUpperCase().codeUnits) {
-      if (ch >= 65 && ch <= 90) {
-        col = col * 26 + (ch - 64);
-      } else {
-        break;
-      }
+      if (ch >= 65 && ch <= 90) { col = col * 26 + (ch - 64); } else { break; }
     }
     return col > 0 ? col - 1 : -1;
   }
 
   static List<List<String>> _readXlsxRows(List<int> bytes) {
     final zip = ZipDecoder().decodeBytes(bytes);
-    ArchiveFile? sharedFile;
-    ArchiveFile? sheetFile;
+    ArchiveFile? sf, shf;
     for (final f in zip.files) {
-      final name = f.name.toLowerCase();
-      if (name == 'xl/sharedstrings.xml') sharedFile = f;
-      if (sheetFile == null && name.startsWith('xl/worksheets/sheet') && name.endsWith('.xml')) {
-        sheetFile = f;
+      final n = f.name.toLowerCase();
+      if (n == 'xl/sharedstrings.xml') sf = f;
+      if (shf == null && n.startsWith('xl/worksheets/sheet') && n.endsWith('.xml')) shf = f;
+    }
+    final sh = <String>[];
+    if (sf != null) {
+      for (final si in XmlDocument.parse(utf8.decode(sf.content as List<int>, allowMalformed: true)).findAllElements('si')) {
+        sh.add(si.findAllElements('t').map((t) => t.innerText).join());
       }
     }
-    final shared = <String>[];
-    if (sharedFile != null) {
-      final raw = sharedFile.content as List<int>;
-      final doc = XmlDocument.parse(utf8.decode(raw, allowMalformed: true));
-      for (final si in doc.findAllElements('si')) {
-        shared.add(si.findAllElements('t').map((t) => t.innerText).join());
-      }
-    }
-    if (sheetFile == null) return [];
-    final sRaw = sheetFile.content as List<int>;
-    final sDoc = XmlDocument.parse(utf8.decode(sRaw, allowMalformed: true));
+    if (shf == null) return [];
     final out = <List<String>>[];
-    for (final row in sDoc.findAllElements('row')) {
+    for (final row in XmlDocument.parse(utf8.decode(shf.content as List<int>, allowMalformed: true)).findAllElements('row')) {
       final cells = <int, String>{};
-      int maxCol = -1;
+      int mx = -1;
       for (final c in row.findAllElements('c')) {
         final ref = c.getAttribute('r') ?? '';
-        final idx = ref.isNotEmpty ? _colIdx(ref) : (maxCol + 1);
+        final idx = ref.isNotEmpty ? _colIdx(ref) : (mx + 1);
         if (idx < 0) continue;
-        if (idx > maxCol) maxCol = idx;
+        if (idx > mx) mx = idx;
         final t = c.getAttribute('t') ?? '';
-        String val = '';
+        String v = '';
         if (t == 's') {
-          final vEl = c.findElements('v').firstOrNull;
-          final sIdx = int.tryParse(vEl?.innerText.trim() ?? '') ?? -1;
-          if (sIdx >= 0 && sIdx < shared.length) val = shared[sIdx];
+          final si = int.tryParse(c.findElements('v').firstOrNull?.innerText.trim() ?? '') ?? -1;
+          if (si >= 0 && si < sh.length) v = sh[si];
         } else if (t == 'inlineStr') {
-          val = c.findAllElements('t').map((x) => x.innerText).join();
+          v = c.findAllElements('t').map((x) => x.innerText).join();
         } else {
-          val = c.findElements('v').firstOrNull?.innerText ?? '';
+          v = c.findElements('v').firstOrNull?.innerText ?? '';
         }
-        cells[idx] = val.trim();
+        cells[idx] = v.trim();
       }
-      if (maxCol >= 0) {
-        out.add(List.generate(maxCol + 1, (i) => cells[i] ?? ''));
-      }
+      if (mx >= 0) out.add(List.generate(mx + 1, (i) => cells[i] ?? ''));
     }
     return out;
+  }
+
+  static int _findCol(List<String> hdr, List<String> keys) {
+    for (int i = 0; i < hdr.length; i++) {
+      final h = hdr[i].trim().toLowerCase();
+      for (final k in keys) { if (h.contains(k)) return i; }
+    }
+    return -1;
   }
 
   static Future<String> importXlsx() async {
@@ -99,6 +105,16 @@ class Db {
     if (path == null || path.isEmpty) return 'ફાઇલનો પાથ મળ્યો નહીં.';
     final rows = _readXlsxRows(await File(path).readAsBytes());
     if (rows.length <= 1) return 'Excel માં ડેટા મળ્યો નહીં.';
+    final hdr = rows[0];
+    int rmCol = _findCol(hdr, ['storage type', 'room']);
+    int lcCol = _findCol(hdr, ['storage bin', 'location', 'bin']);
+    int skCol = _findCol(hdr, ['material', 'sku', 'item']);
+    int dsCol = _findCol(hdr, ['desc', 'maktx']);
+    int btCol = _findCol(hdr, ['batch', 'lot']);
+    int qtCol = _findCol(hdr, ['available', 'stock', 'qty', 'quantity']);
+    if (skCol == dsCol && dsCol != -1) {
+      skCol = hdr.indexWhere((h) => (h.toLowerCase().contains('material') || h.toLowerCase().contains('sku')) && !h.toLowerCase().contains('desc'));
+    }
     final d = await get;
     int n = 0;
     await d.transaction((tx) async {
@@ -106,19 +122,19 @@ class Db {
       for (int i = 1; i < rows.length; i++) {
         final r = rows[i];
         if (r.length < 4) continue;
-        final h = r.length >= 5;
-        final lc = r[h ? 1 : 0].trim().toUpperCase();
-        final sk = r[h ? 2 : 1].trim().toUpperCase();
-        final bt = r[h ? 3 : 2].trim().toUpperCase();
-        final qt = double.tryParse(r[h ? 4 : 3].replaceAll(',', '').trim());
+        final hasRm = rmCol >= 0 ? true : r.length >= 5;
+        final iLc = lcCol >= 0 ? lcCol : (hasRm ? 1 : 0);
+        final iSk = skCol >= 0 ? skCol : (hasRm ? 2 : 1);
+        final iBt = btCol >= 0 ? btCol : (hasRm ? 3 : 2);
+        final iQt = qtCol >= 0 ? qtCol : (hasRm ? 4 : 3);
+        final iDs = dsCol >= 0 ? dsCol : (r.length >= 6 ? 5 : -1);
+        String at(int idx) => (idx >= 0 && idx < r.length) ? r[idx].trim() : '';
+        final lc = at(iLc).toUpperCase(), sk = at(iSk).toUpperCase(), bt = at(iBt).toUpperCase(), ds = at(iDs);
+        final qt = double.tryParse(at(iQt).replaceAll(',', ''));
         if (lc.isEmpty || sk.isEmpty || qt == null) continue;
         final ps = lc.split('-');
-        final rmRaw = h ? r[0] : (ps.isNotEmpty ? ps[0] : 'CR1');
-        await tx.insert('s', {
-          'rm': normRoom(rmRaw),
-          'fl': ps.length >= 2 ? ps[1].trim() : 'A0',
-          'loc': lc, 'sku': sk, 'bat': bt, 'qty': qt, 'chk': 0, 'exp': 0,
-        });
+        final rmRaw = rmCol >= 0 ? at(rmCol) : (hasRm ? at(0) : (ps.isNotEmpty ? ps[0] : 'CR1'));
+        await tx.insert('s', {'rm': normRoom(rmRaw), 'fl': ps.length >= 2 ? ps[1].trim().toUpperCase() : 'A0', 'loc': lc, 'sku': sk, 'dsc': ds, 'bat': bt, 'qty': qt, 'chk': 0, 'exp': 0});
         n++;
       }
     });
@@ -131,26 +147,17 @@ class Db {
     if (list.isEmpty) return 'કોઈ Location Save થયું નથી.';
     final ex = xl.Excel.createExcel();
     final sh = ex[ex.getDefaultSheet() ?? 'Sheet1'];
-    sh.appendRow(['Room', 'Line_Floor', 'Location', 'Physical_Stock', 'SKU', 'Batch', 'Qty', 'Physical_SKU', 'Physical_Batch', 'Physical_Qty'].map((x) => xl.TextCellValue(x)).toList());
+    sh.appendRow(['Room', 'Line_Floor', 'Location', 'Physical_Stock', 'SKU', 'Description', 'Batch', 'Qty', 'Physical_SKU', 'Physical_Batch', 'Physical_Qty'].map((x) => xl.TextCellValue(x)).toList());
     for (final r in list) {
       final y = r['ok'] == 'YES';
-      sh.appendRow([
-        xl.TextCellValue('${r['rm']}'), xl.TextCellValue('${r['fl']}'), xl.TextCellValue('${r['loc']}'),
-        xl.TextCellValue(y ? 'Yes' : 'No'), xl.TextCellValue('${r['sku']}'), xl.TextCellValue('${r['bat']}'),
-        xl.DoubleCellValue((r['qty'] as num).toDouble()),
-        xl.TextCellValue(y ? '' : '${r['psku'] ?? ''}'),
-        xl.TextCellValue(y ? '' : '${r['pbat'] ?? ''}'),
-        y || r['pqty'] == null ? xl.TextCellValue('') : xl.DoubleCellValue((r['pqty'] as num).toDouble()),
-      ]);
+      sh.appendRow([xl.TextCellValue('${r['rm']}'), xl.TextCellValue('${r['fl']}'), xl.TextCellValue('${r['loc']}'), xl.TextCellValue(y ? 'Yes' : 'No'), xl.TextCellValue('${r['sku']}'), xl.TextCellValue('${r['dsc'] ?? ''}'), xl.TextCellValue('${r['bat']}'), xl.DoubleCellValue((r['qty'] as num).toDouble()), xl.TextCellValue(y ? '' : '${r['psku'] ?? ''}'), xl.TextCellValue(y ? '' : '${r['pbat'] ?? ''}'), y || r['pqty'] == null ? xl.TextCellValue('') : xl.DoubleCellValue((r['pqty'] as num).toDouble())]);
     }
     final bytes = ex.encode();
     if (bytes == null) return 'Excel ફાઇલ બની શકી નહીં.';
     final dir = Directory('/storage/emulated/0/Download');
     final out = p.join(dir.existsSync() ? dir.path : await getDatabasesPath(), 'WMS_${DateTime.now().millisecondsSinceEpoch}.xlsx');
     await File(out).writeAsBytes(bytes, flush: true);
-    for (final r in list) {
-      await d.update('s', {'exp': 1}, where: 'id = ?', whereArgs: [r['id']]);
-    }
+    for (final r in list) { await d.update('s', {'exp': 1}, where: 'id = ?', whereArgs: [r['id']]); }
     return 'સેવ થઈ: $out';
   }
 }
