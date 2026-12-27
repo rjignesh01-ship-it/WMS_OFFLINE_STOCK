@@ -10,7 +10,7 @@ class StockPage extends StatefulWidget {
 }
 
 class _StockPageState extends State<StockPage> {
-  String rm = 'CR1', fl = 'A0';
+  String rm = 'CR1', fl = '0';
   String? loc;
   List<Map<String, dynamic>> locs = [], rows = [];
   List<String> skus = [];
