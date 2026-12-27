@@ -8,7 +8,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:xml/xml.dart';
 
 const rooms = {'CR1': 'CR1 (C1)', 'CR2': 'CR2 (C2)', 'D1': 'D1 (Dry 1)'};
-const floors = ['ALL', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5'];
+const floors = ['ALL', '0', '1', '2', '3', '4', '5'];
 const newBat = '__NEW__';
 
 String normRoom(String s) {
