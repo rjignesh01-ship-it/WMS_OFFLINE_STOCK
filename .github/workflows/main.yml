@@ -20,7 +20,10 @@ jobs:
           cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'pubspec.yaml' -print | head -n 1)" wms_app/pubspec.yaml
           cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'db.dart' -print | head -n 1)" wms_app/lib/db.dart
           cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'main.dart' -print | head -n 1)" wms_app/lib/main.dart
-          cd wms_app && flutter pub get && flutter build apk --release
+          cd wms_app
+          sed -i 's/file_picker:.*/file_picker: ^10.3.3/' pubspec.yaml
+          flutter pub get
+          flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: wms-offline-stock-apk
