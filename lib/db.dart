@@ -26,27 +26,45 @@ class Db {
     ),
   );
 
+  static String _cellStr(List<xl.Data?> r, int idx) {
+    if (idx < 0 || idx >= r.length) return '';
+    final v = r[idx]?.value;
+    return v == null ? '' : v.toString().trim();
+  }
+
   static Future<String> importXlsx() async {
     final f = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx']);
-    if (f == null || f.files.single.path == null) return 'રદ કર્યું.';
-    final wb = xl.Excel.decodeBytes(await File(f.files.single.path!).readAsBytes());
-    final sh = wb.tables[wb.tables.keys.first]!;
+    if (f == null || f.files.isEmpty) return 'રદ કર્યું.';
+    final path = f.files.first.path;
+    if (path == null || path.isEmpty) return 'ફાઇલનો પાથ મળ્યો નહીં.';
+    final wb = xl.Excel.decodeBytes(await File(path).readAsBytes());
+    if (wb.tables.isEmpty) return 'Excel માં કોઈ શીટ મળી નહીં.';
+    xl.Sheet? sh;
+    for (final entry in wb.tables.entries) {
+      if (entry.value.rows.length > 1) {
+        sh = entry.value;
+        break;
+      }
+    }
+    sh ??= wb.tables.values.first;
     final d = await get;
     int n = 0;
     await d.transaction((tx) async {
       await tx.delete('s');
-      for (int i = 1; i < sh.rows.length; i++) {
+      for (int i = 1; i < sh!.rows.length; i++) {
         final r = sh.rows[i];
         if (r.length < 4) continue;
         final h = r.length >= 5;
-        final lc = (r[h ? 1 : 0]?.value?.toString() ?? '').trim().toUpperCase();
-        final sk = (r[h ? 2 : 1]?.value?.toString() ?? '').trim().toUpperCase();
-        final bt = (r[h ? 3 : 2]?.value?.toString() ?? '').trim().toUpperCase();
-        final qt = double.tryParse((r[h ? 4 : 3]?.value?.toString() ?? '').trim());
+        final lc = _cellStr(r, h ? 1 : 0).toUpperCase();
+        final sk = _cellStr(r, h ? 2 : 1).toUpperCase();
+        final bt = _cellStr(r, h ? 3 : 2).toUpperCase();
+        final qRaw = _cellStr(r, h ? 4 : 3).replaceAll(',', '');
+        final qt = double.tryParse(qRaw);
         if (lc.isEmpty || sk.isEmpty || qt == null) continue;
         final ps = lc.split('-');
+        final rmRaw = h ? _cellStr(r, 0) : (ps.isNotEmpty ? ps[0] : 'CR1');
         await tx.insert('s', {
-          'rm': h ? normRoom('${r[0]?.value ?? ''}') : normRoom(ps[0]),
+          'rm': normRoom(rmRaw),
           'fl': ps.length >= 2 ? ps[1].trim() : 'A0',
           'loc': lc, 'sku': sk, 'bat': bt, 'qty': qt, 'chk': 0, 'exp': 0,
         });
@@ -61,7 +79,8 @@ class Db {
     final list = await d.query('s', where: 'chk = 1 AND exp = 0', orderBy: 'rm, fl, loc, id');
     if (list.isEmpty) return 'કોઈ Location Save થયું નથી.';
     final ex = xl.Excel.createExcel();
-    final sh = ex[ex.getDefaultSheet()!];
+    final defSheet = ex.getDefaultSheet() ?? 'Sheet1';
+    final sh = ex[defSheet];
     sh.appendRow(['Room', 'Line_Floor', 'Location', 'Physical_Stock', 'SKU', 'Batch', 'Qty', 'Physical_SKU', 'Physical_Batch', 'Physical_Qty'].map((x) => xl.TextCellValue(x)).toList());
     for (final r in list) {
       final y = r['ok'] == 'YES';
@@ -74,9 +93,11 @@ class Db {
         y || r['pqty'] == null ? xl.TextCellValue('') : xl.DoubleCellValue((r['pqty'] as num).toDouble()),
       ]);
     }
+    final bytes = ex.encode();
+    if (bytes == null) return 'Excel ફાઇલ બની શકી નહીં.';
     final dir = Directory('/storage/emulated/0/Download');
     final out = p.join(dir.existsSync() ? dir.path : await getDatabasesPath(), 'WMS_${DateTime.now().millisecondsSinceEpoch}.xlsx');
-    await File(out).writeAsBytes(ex.encode()!, flush: true);
+    await File(out).writeAsBytes(bytes, flush: true);
     for (final r in list) {
       await d.update('s', {'exp': 1}, where: 'id = ?', whereArgs: [r['id']]);
     }
