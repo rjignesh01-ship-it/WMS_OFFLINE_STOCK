@@ -41,8 +41,8 @@ class _StockPageState extends State<StockPage> {
 
   Future<void> loadLocs() async {
     final d = await Db.get;
-    final w = fl == 'ALL' ? 'rm = ?' : 'rm = ? AND fl = ?';
-    final res = await d.rawQuery('SELECT loc, COUNT(*) t, SUM(chk) c FROM s WHERE $w GROUP BY loc ORDER BY loc', fl == 'ALL' ? [rm] : [rm, fl]);
+    final w = fl == 'ALL' ? 'rm = ?' : 'rm = ? AND fl LIKE ?';
+    final res = await d.rawQuery('SELECT loc, COUNT(*) t, SUM(chk) c FROM s WHERE $w GROUP BY loc ORDER BY loc', fl == 'ALL' ? [rm] : [rm, '%$fl']);
     locs = res.map((e) => Map<String, dynamic>.from(e)).toList();
     if (loc == null || !locs.any((e) => e['loc'] == loc)) loc = locs.isNotEmpty ? '${locs.first['loc']}' : null;
     rows = loc == null ? [] : await d.query('s', where: 'rm = ? AND loc = ?', whereArgs: [rm, loc], orderBy: 'id');
