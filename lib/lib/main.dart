@@ -1,7 +1,68 @@
 import 'package:flutter/material.dart';
 import 'db.dart';
 
-void main() => runApp(const MaterialApp(title: 'JR WMS SYSTEM', debugShowCheckedModeBanner: false, home: StockPage()));
+void main() => runApp(const MaterialApp(title: 'JR WMS SYSTEM', debugShowCheckedModeBanner: false, home: PinGate()));
+
+class PinGate extends StatefulWidget {
+  const PinGate({super.key});
+  @override
+  State<PinGate> createState() => _PinGateState();
+}
+
+class _PinGateState extends State<PinGate> {
+  bool ready = false, unlocked = false, chg = false;
+  final pC = TextEditingController(), mC = TextEditingController(), oC = TextEditingController(), nC = TextEditingController();
+  String err = '';
+
+  @override
+  void initState() {
+    super.initState();
+    Db.getCfg('unlocked', '0').then((v) { if (mounted) setState(() { unlocked = v == '1'; ready = true; }); });
+  }
+
+  Future<void> unlock() async {
+    if (pC.text.trim() == await Db.getCfg('pin', defaultPin)) {
+      await Db.setCfg('unlocked', '1');
+      if (mounted) setState(() { unlocked = true; err = ''; });
+    } else { setState(() => err = 'ખોટો PIN છે.'); }
+  }
+
+  Future<void> reset() async {
+    if (mC.text.trim() != ownerMobile) return setState(() => err = 'ફક્ત માલિકનો મોબાઇલ નંબર જ ચાલશે.');
+    if (oC.text.trim() != ownerOtpCode) return setState(() => err = 'ખોટો Secret PIN છે.');
+    final np = nC.text.trim();
+    if (np.length != 8 || int.tryParse(np) == null) return setState(() => err = 'નવો PIN બરાબર 8 અંકનો રાખો.');
+    await Db.setCfg('pin', np);
+    await Db.setCfg('unlocked', '1');
+    if (mounted) setState(() { unlocked = true; err = ''; });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!ready) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (unlocked) return const StockPage();
+    const b = OutlineInputBorder();
+    return Scaffold(appBar: AppBar(title: const Text('JR WMS SYSTEM')), body: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: ChoiceChip(label: const Text('Enter Pin'), selected: !chg, onSelected: (_) => setState(() { chg = false; err = ''; }))),
+        const SizedBox(width: 8),
+        Expanded(child: ChoiceChip(label: const Text('Change Pin'), selected: chg, onSelected: (_) => setState(() { chg = true; err = ''; }))),
+      ]),
+      const SizedBox(height: 12),
+      if (!chg) ...[
+        TextField(controller: pC, maxLength: 8, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '8 અંકનો PIN નાખો', border: b)),
+        FilledButton(onPressed: unlock, child: const Text('Unlock App')),
+      ] else ...[
+        TextField(controller: mC, maxLength: 10, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'મોબાઇલ નંબર', border: b)),
+        TextField(controller: oC, maxLength: 8, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Secret PIN (8 અંક)', border: b)),
+        TextField(controller: nC, maxLength: 8, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'નવો 8 અંકનો PIN', border: b)),
+        FilledButton(onPressed: reset, child: const Text('Save New Pin')),
+      ],
+      if (err.isNotEmpty) Text(err, style: const TextStyle(color: Colors.red)),
+    ])));
+  }
+}
+
 
 class StockPage extends StatefulWidget {
   const StockPage({super.key});
