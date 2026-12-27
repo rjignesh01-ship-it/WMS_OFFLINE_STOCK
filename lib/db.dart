@@ -9,6 +9,9 @@ import 'package:xml/xml.dart';
 
 const rooms = {'CR1': 'CR1 (C1)', 'CR2': 'CR2 (C2)', 'D1': 'D1 (Dry 1)'};
 const newBat = '__NEW__';
+const ownerMobile = '9574483578';
+const defaultPin = '23052017';
+const ownerOtpCode = '23072026';
 
 String normRoom(String s) {
   final v = s.trim().toUpperCase();
@@ -34,12 +37,35 @@ int natCmp(String a, String b) {
 
 class Db {
   static Database? _d;
+  static Future<void> _ensureCfg(Database d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS cfg (k TEXT PRIMARY KEY, v TEXT)');
+  }
+
   static Future<Database> get get async => _d ??= await openDatabase(
     p.join(await getDatabasesPath(), 'wms_v3.db'),
-    version: 2,
-    onCreate: (d, _) => d.execute('CREATE TABLE s (id INTEGER PRIMARY KEY AUTOINCREMENT, rm TEXT, fl TEXT, loc TEXT, sku TEXT, dsc TEXT, bat TEXT, qty REAL, ok TEXT, psku TEXT, pbat TEXT, pqty REAL, chk INTEGER DEFAULT 0, exp INTEGER DEFAULT 0)'),
-    onUpgrade: (d, oldV, _) async { if (oldV < 2) await d.execute('ALTER TABLE s ADD COLUMN dsc TEXT'); },
+    version: 3,
+    onCreate: (d, _) async {
+      await d.execute('CREATE TABLE s (id INTEGER PRIMARY KEY AUTOINCREMENT, rm TEXT, fl TEXT, loc TEXT, sku TEXT, dsc TEXT, bat TEXT, qty REAL, ok TEXT, psku TEXT, pbat TEXT, pqty REAL, chk INTEGER DEFAULT 0, exp INTEGER DEFAULT 0)');
+      await _ensureCfg(d);
+    },
+    onUpgrade: (d, oldV, _) async {
+      if (oldV < 2) await d.execute('ALTER TABLE s ADD COLUMN dsc TEXT');
+      if (oldV < 3) await _ensureCfg(d);
+    },
   );
+
+  static Future<String> getCfg(String k, String def) async {
+    final d = await get;
+    await _ensureCfg(d);
+    final r = await d.query('cfg', where: 'k = ?', whereArgs: [k]);
+    return r.isEmpty ? def : '${r.first['v'] ?? def}';
+  }
+
+  static Future<void> setCfg(String k, String v) async {
+    final d = await get;
+    await _ensureCfg(d);
+    await d.insert('cfg', {'k': k, 'v': v}, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
 
   static int _colIdx(String ref) {
     int col = 0;
