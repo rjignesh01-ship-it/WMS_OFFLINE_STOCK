@@ -22,7 +22,17 @@ jobs:
           cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'main.dart' -print | head -n 1)" wms_app/lib/main.dart
           cd wms_app
           sed -i 's/file_picker:.*/file_picker: ^10.3.3/' pubspec.yaml
-          flutter pub get
+          sed -i 's/android:label="[^"]*"/android:label="JR WMS SYSTEM"/' android/app/src/main/AndroidManifest.xml
+          sed -i "s/WMS Offline Stock/JR WMS SYSTEM/g; s/WMS Stock/JR WMS SYSTEM/g" lib/main.dart
+          LOGO="$(find .. -maxdepth 3 -path '../wms_app' -prune -o -iname 'logo.*' -print | head -n 1)"
+          if [ -n "$LOGO" ]; then
+            cp "$LOGO" logo_src.png
+            printf '\ndev_dependencies:\n  flutter_launcher_icons: ^0.14.3\n\nflutter_launcher_icons:\n  android: true\n  ios: false\n  image_path: "logo_src.png"\n' >> pubspec.yaml
+            flutter pub get
+            dart run flutter_launcher_icons
+          else
+            flutter pub get
+          fi
           flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
