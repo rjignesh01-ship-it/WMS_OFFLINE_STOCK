@@ -41,37 +41,6 @@ class _JrWmsAppState extends State<JrWmsApp> {
     }
   }
 
-  void _openWorkMenu(BuildContext navCtx) {
-    final accent = themeColors[themeKey] ?? brandTeal;
-    showModalBottomSheet(
-      context: navCtx,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ListTile(
-              leading: Icon(Icons.move_to_inbox_outlined, color: accent),
-              title: const Text('Stock Inward Receiving', style: TextStyle(fontWeight: FontWeight.w700)),
-              onTap: () {
-                Navigator.pop(ctx);
-                Navigator.push(navCtx, MaterialPageRoute(builder: (_) => const InwardPage()));
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.fact_check_outlined, color: accent),
-              title: const Text('Physical Stock Check (Yes / No)', style: TextStyle(fontWeight: FontWeight.w700)),
-              onTap: () {
-                Navigator.pop(ctx);
-                Navigator.push(navCtx, MaterialPageRoute(builder: (_) => const CheckPage()));
-              },
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final seed = themeColors[themeKey] ?? brandTeal;
@@ -103,7 +72,8 @@ class _JrWmsAppState extends State<JrWmsApp> {
                         children: [
                           HomePage(
                             onOpenInventory: () => Navigator.push(navCtx, MaterialPageRoute(builder: (_) => const InventoryPage())),
-                            onOpenCheck: () => _openWorkMenu(navCtx),
+                            onOpenInward: () => Navigator.push(navCtx, MaterialPageRoute(builder: (_) => const InwardPage())),
+                            onOpenStockCheck: () => Navigator.push(navCtx, MaterialPageRoute(builder: (_) => const CheckPage())),
                           ),
                           const ProfilePage(),
                           SettingPage(
