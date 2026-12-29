@@ -22,14 +22,17 @@ jobs:
           cp "$(find . -maxdepth 4 -path './wms_app' -prune -o -name 'db.dart' -print | head -n 1)" wms_app/lib/db.dart
           cp lib/lib/*.dart wms_app/lib/
           LOGO="$(find . -maxdepth 4 -path './wms_app' -prune -o -path './.git' -prune -o \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) -print | head -n 1)"
-          echo "USING LOGO: $LOGO"
           cd wms_app
+          sed -i 's/\r$//' pubspec.yaml
           sed -i 's/file_picker:.*/file_picker: ^10.3.3/' pubspec.yaml
           python3 -c "import re; p='android/app/src/main/AndroidManifest.xml'; s=open(p).read(); s=re.sub(r'android:label=\"[^\"]*\"', 'android:label=\"JR WMS SYSTEM\"', s); open(p,'w').write(s)"
           mkdir -p android/app/src/main/res/values
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="app_name">JR WMS SYSTEM</string>\n</resources>\n' > android/app/src/main/res/values/strings.xml
           if [ -n "$LOGO" ]; then
             cp "../$LOGO" logo_src.png
+            mkdir -p assets
+            cp "../$LOGO" assets/logo.png
+            python3 -c "import re; s=open('pubspec.yaml').read(); s=re.sub(r'(?m)^flutter:\s*$', 'flutter:\n  assets:\n    - assets/logo.png', s, count=1) if 'assets/logo.png' not in s else s; open('pubspec.yaml','w').write(s)"
             rm -rf android/app/src/main/res/mipmap-anydpi-v26
             python3 -c "from PIL import Image; im=Image.open('logo_src.png').convert('RGBA'); [im.resize((s,s), Image.Resampling.LANCZOS).save(f'android/app/src/main/res/mipmap-{d}/{n}.png') for d,s in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)] for n in ('ic_launcher','ic_launcher_round')]"
           fi
