@@ -38,7 +38,8 @@ jobs:
           fi
           flutter pub get
           flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/JR WMS SYSTEM.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: wms-offline-stock-apk
-          path: wms_app/build/app/outputs/flutter-apk/app-release.apk
+          name: JR WMS SYSTEM
+          path: wms_app/build/app/outputs/flutter-apk/JR WMS SYSTEM.apk
