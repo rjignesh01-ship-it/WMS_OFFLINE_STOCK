@@ -1,6 +1,7 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'db.dart';
-import 'pin_page.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -10,7 +11,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   final nameC = TextEditingController(), mobC = TextEditingController(), empC = TextEditingController(), roleC = TextEditingController();
-  String showName = 'Jignesh Rathod', showRole = 'SAP Operator';
+  String showName = 'Jignesh Rathod', showRole = 'SAP Operator', photoPath = '';
 
   @override
   void initState() { super.initState(); loadProfile(); }
@@ -20,12 +21,22 @@ class _ProfilePageState extends State<ProfilePage> {
     final mb = await Db.getCfg('op_mob', ownerMobile);
     final em = await Db.getCfg('op_emp', 'EMP-001');
     final rl = await Db.getCfg('op_role', 'SAP Operator');
+    final pp = await Db.getCfg('op_photo', '');
     if (!mounted) return;
     setState(() {
       nameC.text = nm; mobC.text = mb; empC.text = em; roleC.text = rl;
       showName = nm.trim().isEmpty ? 'Operator' : nm.trim();
       showRole = rl.trim().isEmpty ? 'Operator' : rl.trim();
+      photoPath = pp;
     });
+  }
+
+  Future<void> pickPhoto() async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+    final path = res?.files.firstOrNull?.path;
+    if (path == null || path.isEmpty) return;
+    await Db.setCfg('op_photo', path);
+    if (mounted) setState(() => photoPath = path);
   }
 
   Future<void> saveProfile() async {
@@ -63,10 +74,13 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final cardBg = Theme.of(context).cardColor;
+    final hasFile = photoPath.isNotEmpty && File(photoPath).existsSync();
     final init = showName.isNotEmpty ? showName[0].toUpperCase() : 'J';
     return ListView(padding: const EdgeInsets.all(14), children: [
       Row(children: [
-        Container(width: 36, height: 36, alignment: Alignment.center, decoration: BoxDecoration(color: const Color(0xFF0E2338), borderRadius: BorderRadius.circular(10)), child: const Text('JR', style: TextStyle(color: Color(0xFFF59E0B), fontWeight: FontWeight.w900, fontSize: 14))),
+        ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/logo.png', width: 36, height: 36, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Icon(Icons.warehouse, color: accent, size: 32))),
         const SizedBox(width: 10),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Profile', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
@@ -74,23 +88,31 @@ class _ProfilePageState extends State<ProfilePage> {
         ])),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(20)),
+          decoration: BoxDecoration(color: Colors.grey.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20)),
           child: Row(children: [
             Container(width: 7, height: 7, decoration: const BoxDecoration(color: Colors.grey, shape: BoxShape.circle)),
             const SizedBox(width: 5),
-            Text('Offline', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+            const Text('Offline', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
           ]),
         ),
       ]),
       const SizedBox(height: 16),
-      Center(child: CircleAvatar(radius: 36, backgroundColor: brandTeal, child: Text(init, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Colors.white)))),
-      const SizedBox(height: 8),
+      Center(child: GestureDetector(
+        onTap: pickPhoto,
+        child: CircleAvatar(
+          radius: 38,
+          backgroundColor: accent,
+          backgroundImage: hasFile ? FileImage(File(photoPath)) : null,
+          child: hasFile ? null : Text(init, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Colors.white)),
+        ),
+      )),
+      Center(child: TextButton.icon(onPressed: pickPhoto, icon: Icon(Icons.photo_camera_outlined, size: 16, color: accent), label: Text('Change Profile Photo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: accent)))),
       Center(child: Text(showName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
       Center(child: Text('$showRole • Zone A Godown', style: TextStyle(fontSize: 11, color: Colors.grey.shade600))),
       const SizedBox(height: 14),
       Container(
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.grey.shade200)),
+        decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.grey.withValues(alpha: 0.25))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('User Details', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
@@ -99,7 +121,7 @@ class _ProfilePageState extends State<ProfilePage> {
           _fieldRow('Employee ID', empC, readOnly: true),
           _fieldRow('Role', roleC),
           const SizedBox(height: 12),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: brandTeal, minimumSize: const Size.fromHeight(44), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), onPressed: saveProfile, child: const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.w700))),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: accent, minimumSize: const Size.fromHeight(44), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), onPressed: saveProfile, child: const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.w700))),
         ]),
       ),
     ]);
