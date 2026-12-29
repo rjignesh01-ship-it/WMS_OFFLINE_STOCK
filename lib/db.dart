@@ -17,7 +17,7 @@ String normRoom(String s) {
   final v = s.trim().toUpperCase();
   if (v == 'C1' || v == 'CR1') return 'CR1';
   if (v == 'C2' || v == 'CR2') return 'CR2';
-  if (v == 'D1' || v == 'DR1') return 'D1';
+  if (v == 'D1' || v == 'DR1' || v.startsWith('DB4') || v.startsWith('DB5') || v.startsWith('DR4') || v.startsWith('DR5') || v == 'D4' || v == 'D5' || v.contains('DRY')) return 'D1';
   return v;
 }
 
