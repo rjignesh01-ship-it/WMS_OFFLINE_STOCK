@@ -11,8 +11,8 @@ class SettingPage extends StatefulWidget {
 }
 
 class _SettingPageState extends State<SettingPage> {
-  String lastImp = 'Not imported yet', lang = 'English';
-  bool warnToday = true, busy = false;
+  String lastImp = 'Not imported yet', lang = 'English', opName = 'Jignesh Rathod';
+  bool warnToday = true, autoSync = true, busy = false;
 
   @override
   void initState() { super.initState(); loadCfg(); }
@@ -20,8 +20,15 @@ class _SettingPageState extends State<SettingPage> {
   Future<void> loadCfg() async {
     lastImp = await Db.getCfg('last_imp', 'Not imported yet');
     lang = await Db.getCfg('app_lang', 'English');
+    opName = await Db.getCfg('op_name', 'Jignesh Rathod');
     warnToday = (await Db.getCfg('warn_today', '1')) == '1';
+    autoSync = (await Db.getCfg('auto_sync', '1')) == '1';
     if (mounted) setState(() {});
+  }
+
+  Future<void> setDark(bool dark) async {
+    await Db.setCfg('dark_mode', dark ? '1' : '0');
+    widget.onThemeChanged(dark);
   }
 
   Future<void> doImport() async {
@@ -56,19 +63,82 @@ class _SettingPageState extends State<SettingPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      const Text('Setting', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+    final cardDec = BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.grey.shade200));
+    return ListView(padding: const EdgeInsets.all(14), children: [
+      Row(children: [
+        Container(width: 36, height: 36, alignment: Alignment.center, decoration: BoxDecoration(color: const Color(0xFF0E2338), borderRadius: BorderRadius.circular(10)), child: const Text('JR', style: TextStyle(color: Color(0xFFF59E0B), fontWeight: FontWeight.w900, fontSize: 14))),
+        const SizedBox(width: 10),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('JR WMS // Settings', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          Text('$opName • Operator', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+        ]),
+      ]),
       const SizedBox(height: 14),
-      Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: brandTeal, minimumSize: const Size.fromHeight(46)), onPressed: busy ? null : doImport, icon: const Icon(Icons.upload_file), label: Text(busy ? 'Importing...' : 'Import Excel (.xlsx)')),
-        const SizedBox(height: 8),
-        Text('Last Import: $lastImp', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-      ]))),
-      SwitchListTile(title: const Text('Warn if already imported today'), value: warnToday, activeThumbColor: brandTeal, onChanged: (v) async { setState(() => warnToday = v); await Db.setCfg('warn_today', v ? '1' : '0'); }),
-      SwitchListTile(title: const Text('Dark Theme'), value: widget.isDark, activeThumbColor: brandTeal, onChanged: (v) async { await Db.setCfg('dark_mode', v ? '1' : '0'); widget.onThemeChanged(v); }),
-      ListTile(title: const Text('Language'), trailing: DropdownButton<String>(value: lang, items: const [DropdownMenuItem(value: 'English', child: Text('English')), DropdownMenuItem(value: 'ગુજરાતી', child: Text('ગુજરાતી'))], onChanged: (v) async { if (v != null) { setState(() => lang = v); await Db.setCfg('app_lang', v); } })),
-      const SizedBox(height: 24),
-      Text('Version 2.0 • Offline WMS\nCreated by Jignesh J Rathod', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: cardDec,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Daily Data Import', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF132A2E), side: BorderSide(color: Colors.grey.shade300), minimumSize: const Size.fromHeight(44), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+            onPressed: busy ? null : doImport,
+            icon: const Icon(Icons.upload_file, size: 18),
+            label: Text(busy ? 'Importing...' : 'Import Excel / CSV', style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(height: 6),
+          Text('Last Imported: $lastImp', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Warn if already imported today', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            value: warnToday,
+            activeThumbColor: brandTeal,
+            onChanged: (v) async { setState(() => warnToday = v); await Db.setCfg('warn_today', v ? '1' : '0'); },
+          ),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: cardDec,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Appearance', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Row(children: [
+            const Expanded(child: Text('Change Theme', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+            ChoiceChip(label: const Text('Light'), selected: !widget.isDark, onSelected: (_) => setDark(false)),
+            const SizedBox(width: 6),
+            ChoiceChip(label: const Text('Dark'), selected: widget.isDark, onSelected: (_) => setDark(true)),
+          ]),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: cardDec,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Preferences & App Info', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Language', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            subtitle: Text('English (EN) / ગુજરાતી (GU)', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+            trailing: DropdownButton<String>(
+              value: lang,
+              items: const [DropdownMenuItem(value: 'English', child: Text('English')), DropdownMenuItem(value: 'ગુજરાતી', child: Text('ગુજરાતી'))],
+              onChanged: (v) async { if (v != null) { setState(() => lang = v); await Db.setCfg('app_lang', v); } },
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Offline Auto-Sync', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            value: autoSync,
+            activeThumbColor: brandTeal,
+            onChanged: (v) async { setState(() => autoSync = v); await Db.setCfg('auto_sync', v ? '1' : '0'); },
+          ),
+          const Divider(height: 12),
+          Text('App Version 2.0 • Offline WMS\nCreated by Jignesh J Rathod', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+        ]),
+      ),
     ]);
   }
 }
