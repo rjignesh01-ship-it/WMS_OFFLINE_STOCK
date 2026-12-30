@@ -1,7 +1,35 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../db.dart';
+import 'dart:io';
 
+class _DeliveryLogEntry {
+  final String time;
+  final String poVendor;
+  final String vehicle;
+  final String delivery;
+  final String room;
+  final String sku;
+  final String description;
+  final String batch;
+  final String location;
+  final int qty;
+  final bool damaged;
+
+  const _DeliveryLogEntry({
+    required this.time,
+    required this.poVendor,
+    required this.vehicle,
+    required this.delivery,
+    required this.room,
+    required this.sku,
+    required this.description,
+    required this.batch,
+    required this.location,
+    required this.qty,
+    required this.damaged,
+  });
+}
 class _LocationAllocation {
   final String location;
   int qty;
