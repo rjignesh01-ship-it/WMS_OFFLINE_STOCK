@@ -1,130 +1,924 @@
 import 'package:flutter/material.dart';
-import 'db.dart';
-import 'pin_page.dart';
+import 'package:flutter/services.dart';
+import '../db.dart';
+
+class _LocationAllocation {
+  final String location;
+  int qty;
+
+  _LocationAllocation({
+    required this.location,
+    required this.qty,
+  });
+}
 
 class InwardPage extends StatefulWidget {
   const InwardPage({super.key});
+
   @override
   State<InwardPage> createState() => _InwardPageState();
 }
 
 class _InwardPageState extends State<InwardPage> {
-  final poC = TextEditingController(), vehC = TextEditingController(), delC = TextEditingController(), l4C = TextEditingController(), nbC = TextEditingController(), qtyC = TextEditingController(text: '0');
-  String rm = 'CR1';
-  String? selSku, selBat, selLoc;
-  bool customBat = false, damaged = false, busy = false;
-  List<String> skus = [], locs = [];
-  Map<String, String> descs = {};
-  Map<String, List<String>> bats = {};
+  final TextEditingController _poVendorCtrl = TextEditingController();
+  final TextEditingController _vehicleCtrl = TextEditingController();
+  final TextEditingController _deliveryCtrl = TextEditingController();
+  final TextEditingController _skuSearchCtrl = TextEditingController();
+  final TextEditingController _descriptionCtrl = TextEditingController();
+  final TextEditingController _qtyCtrl = TextEditingController(text: '50');
+
+  final List<String> _rooms = const ['CR1', 'CR2', 'DRY'];
+  String _selectedRoom = 'CR1';
+
+  List<Map<String, dynamic>> _allSkuRows = [];
+  List<String> _filteredSkus = [];
+  List<String> _batches = [];
+  List<String> _locations = [];
+
+  String? _selectedSku;
+  String? _selectedBatch;
+  String? _selectedLocation;
+  final Set<String> _pickedLocations = {};
+  bool _isDamaged = false;
+  bool _isLoading = true;
+  bool _isSaving = false;
+
+  final List<_LocationAllocation> _allocations = [];
 
   @override
-  void initState() { super.initState(); loadMaster(); }
+  void initState() {
+    super.initState();
+    _loadInitialData();
+  }
 
-  Future<void> loadMaster() async {
-    final d = await Db.get;
-    final res = await d.rawQuery('SELECT sku, dsc, bat FROM s ORDER BY sku, bat');
-    final sSet = <String>{};
-    final dMap = <String, String>{};
-    final bMap = <String, List<String>>{};
-    for (final r in res) {
-      final k = '${r['sku'] ?? ''}'.trim();
-      if (k.isEmpty) continue;
-      sSet.add(k);
-      final ds = '${r['dsc'] ?? ''}'.trim();
-      if (ds.isNotEmpty && ds != '#N/A' && !dMap.containsKey(k)) dMap[k] = ds;
-      final bt = '${r['bat'] ?? ''}'.trim().toUpperCase();
-      final bl = bMap.putIfAbsent(k, () => <String>[]);
-      if (bt.isNotEmpty && !bl.contains(bt)) bl.add(bt);
+  @override
+  void dispose() {
+    _poVendorCtrl.dispose();
+    _vehicleCtrl.dispose();
+    _deliveryCtrl.dispose();
+    _skuSearchCtrl.dispose();
+    _descriptionCtrl.dispose();
+    _qtyCtrl.dispose();
+    super.dispose();
+  }
+
+  String _normalizeRoom(String raw) {
+    final value = raw.trim().toUpperCase();
+    if (value == 'DB4' ||
+        value == 'DB5' ||
+        value == 'DR4' ||
+        value == 'DR5' ||
+        value == 'D1' ||
+        value == 'DRY') {
+      return 'DRY';
     }
-    skus = sSet.toList()..sort(); descs = dMap; bats = bMap;
-    if (selSku == null && skus.isNotEmpty) selSku = skus.first;
-    _syncBat();
-    await loadLocs();
+    if (value == 'CR2') return 'CR2';
+    return 'CR1';
   }
 
-  void _syncBat() {
-    final bl = selSku == null ? <String>[] : (bats[selSku!] ?? <String>[]);
-    selBat = bl.isNotEmpty ? bl.first : null;
-    customBat = bl.isEmpty;
+  bool _isOverflowLocation(String loc) {
+    return loc.trim().toUpperCase().contains('OVER_FLOW');
   }
 
-  Future<void> loadLocs() async {
-    final d = await Db.get;
-    final res = await d.rawQuery('SELECT DISTINCT loc FROM s WHERE rm = ?', [rm]);
-    final list = res.map((e) => '${e['loc'] ?? ''}'.trim().toUpperCase()).where((l) => l.isNotEmpty && !l.contains('OVER_FLOW') && !l.contains('OVERFLOW')).toList()..sort(natCmp);
-    if (!mounted) return;
-    setState(() { locs = list; if (selLoc == null || !locs.contains(selLoc)) selLoc = locs.isNotEmpty ? locs.first : null; });
-  }
-
-  void stepQty(double delta) {
-    final nxt = (double.tryParse(qtyC.text.trim()) ?? 0) + delta;
-    qtyC.text = (nxt < 0 ? 0 : nxt).toStringAsFixed(0);
-    setState(() {});
-  }
-
-  Future<void> confirmInward() async {
-    if (selSku == null || selLoc == null || selLoc!.isEmpty) return;
-    final qv = double.tryParse(qtyC.text.trim()) ?? 0;
-    final bv = customBat ? nbC.text.trim().toUpperCase() : (selBat ?? '').trim().toUpperCase();
-    if (qv <= 0 || bv.isEmpty) return;
-    setState(() => busy = true);
+  Future<void> _loadInitialData() async {
+    setState(() => _isLoading = true);
     try {
-      final d = await Db.get;
-      final ps = selLoc!.split('-');
-      await d.insert('s', {'rm': rm, 'fl': ps.length >= 2 ? ps[1].trim().toUpperCase() : 'A0', 'loc': selLoc!, 'sku': selSku!, 'dsc': descs[selSku!] ?? '', 'bat': bv, 'qty': qv, 'ok': damaged ? 'NO' : 'YES', 'psku': damaged ? selSku! : null, 'pbat': damaged ? bv : null, 'pqty': damaged ? qv : null, 'chk': 1, 'exp': 0});
+      final db = await AppDatabase.instance.database;
+      final rows = await db.query('stock');
+      _allSkuRows = rows;
+      _applyRoomFilter();
+    } catch (_) {
+      _allSkuRows = [];
+      _filteredSkus = [];
+      _batches = [];
+      _locations = [];
+    } finally {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved: $selSku | $bv -> $rm / $selLoc (${qv.toStringAsFixed(0)} pcs)')));
-        Navigator.pop(context);
+        setState(() => _isLoading = false);
       }
-    } finally { if (mounted) setState(() => busy = false); }
+    }
   }
 
+  void _applyRoomFilter() {
+    final query = _skuSearchCtrl.text.trim().toLowerCase();
+    final roomRows = _allSkuRows.where((r) {
+      final room = _normalizeRoom((r['room'] ?? '').toString());
+      return room == _selectedRoom;
+    }).toList();
+
+    final skuSet = <String>{};
+    for (final r in roomRows) {
+      final sku = (r['sku'] ?? '').toString().trim();
+      if (sku.isEmpty) continue;
+      if (query.isEmpty ||
+          sku.toLowerCase().contains(query) ||
+          sku.toLowerCase().endsWith(query)) {
+        skuSet.add(sku);
+      }
+    }
+
+    final skus = skuSet.toList()..sort();
+    _filteredSkus = skus;
+
+    if (_selectedSku == null || !_filteredSkus.contains(_selectedSku)) {
+      _selectedSku = _filteredSkus.isNotEmpty ? _filteredSkus.first : null;
+    }
+
+    _syncSkuDetails();
+    _syncLocations(roomRows);
+  }
+
+  void _syncSkuDetails() {
+    if (_selectedSku == null) {
+      _descriptionCtrl.text = '';
+      _batches = [];
+      _selectedBatch = null;
+      return;
+    }
+
+    final matching = _allSkuRows.where((r) {
+      return _normalizeRoom((r['room'] ?? '').toString()) == _selectedRoom &&
+          (r['sku'] ?? '').toString().trim() == _selectedSku;
+    }).toList();
+
+    String desc = '';
+    final batchSet = <String>{};
+    for (final r in matching) {
+      if (desc.isEmpty) {
+        desc = (r['description'] ?? '').toString().trim();
+      }
+      final batch = (r['batch'] ?? '').toString().trim();
+      if (batch.isNotEmpty) {
+        batchSet.add(batch);
+      }
+    }
+
+    _descriptionCtrl.text = desc;
+    _batches = batchSet.toList()..sort();
+    if (_selectedBatch == null || !_batches.contains(_selectedBatch)) {
+      _selectedBatch = _batches.isNotEmpty ? _batches.first : null;
+    }
+  }
+
+  void _syncLocations(List<Map<String, dynamic>> roomRows) {
+    final locSet = <String>{};
+    for (final r in roomRows) {
+      final loc = (r['location'] ?? '').toString().trim();
+      if (loc.isNotEmpty && !_isOverflowLocation(loc)) {
+        locSet.add(loc);
+      }
+    }
+
+    final sorted = locSet.toList()..sort();
+    _locations = sorted;
+    _pickedLocations.removeWhere((loc) => !_locations.contains(loc));
+
+    if (_selectedLocation == null || !_locations.contains(_selectedLocation)) {
+      _selectedLocation = _locations.isNotEmpty ? _locations.first : null;
+    }
+  }
+  int get _currentQty => int.tryParse(_qtyCtrl.text.trim()) ?? 0;
+
+  int get _addedTotalQty =>
+      _allocations.fold<int>(0, (sum, item) => sum + item.qty);
+
+  int get _previewMultiQty => _pickedLocations.length * _currentQty;
+
+  int get _grandTotalQty {
+    if (_allocations.isNotEmpty) return _addedTotalQty;
+    if (_pickedLocations.isNotEmpty) return _previewMultiQty;
+    return _currentQty;
+  }
+
+  void _stepQty(int delta) {
+    final next = (_currentQty + delta).clamp(0, 999999);
+    setState(() {
+      _qtyCtrl.text = next.toString();
+    });
+  }
+
+  void _addSingleLocationEntry() {
+    final loc = _selectedLocation;
+    final qty = _currentQty;
+
+    if (loc == null || loc.isEmpty || _isOverflowLocation(loc)) {
+      _showMessage('કૃપા કરીને માન્ય Location પસંદ કરો.');
+      return;
+    }
+    if (qty <= 0) {
+      _showMessage('કૃપા કરીને 0 થી વધુ Quantity નાખો.');
+      return;
+    }
+
+    setState(() {
+      final existingIdx =
+          _allocations.indexWhere((element) => element.location == loc);
+      if (existingIdx >= 0) {
+        _allocations[existingIdx].qty += qty;
+      } else {
+        _allocations.add(_LocationAllocation(location: loc, qty: qty));
+      }
+
+      final currentLocIndex = _locations.indexOf(loc);
+      if (currentLocIndex >= 0 && _locations.length > 1) {
+        for (int offset = 1; offset <= _locations.length; offset++) {
+          final candidate =
+              _locations[(currentLocIndex + offset) % _locations.length];
+          final alreadyUsed =
+              _allocations.any((entry) => entry.location == candidate);
+          if (!alreadyUsed) {
+            _selectedLocation = candidate;
+            break;
+          }
+        }
+      }
+    });
+
+    _showMessage('$loc માં $qty pcs ઉમેરાઈ ગયા.');
+  }
+
+  Future<void> _openMultiLocationPicker() async {
+    if (_locations.isEmpty) {
+      _showMessage('આ Room માં કોઈ માન્ય Location મળ્યું નથી.');
+      return;
+    }
+
+    final tempSelected = Set<String>.from(_pickedLocations);
+    String search = '';
+
+    final confirmed = await showModalBottomSheet<Set<String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final filtered = _locations.where((loc) {
+              if (search.isEmpty) return true;
+              return loc.toLowerCase().contains(search.toLowerCase());
+            }).toList();
+
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.8,
+              minChildSize: 0.5,
+              maxChildSize: 0.95,
+              builder: (_, scrollCtrl) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Locations પસંદ કરો (${tempSelected.length})',
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              setModalState(() => tempSelected.clear());
+                            },
+                            child: const Text('Clear'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        decoration: InputDecoration(
+                          hintText: 'Location શોધો (દા.ત. A-001)',
+                          prefixIcon: const Icon(Icons.search),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          isDense: true,
+                        ),
+                        onChanged: (val) {
+                          setModalState(() => search = val.trim());
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: ListView.builder(
+                          controller: scrollCtrl,
+                          itemCount: filtered.length,
+                          itemBuilder: (_, idx) {
+                            final loc = filtered[idx];
+                            final checked = tempSelected.contains(loc);
+                            return CheckboxListTile(
+                              dense: true,
+                              value: checked,
+                              title: Text(
+                                loc,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: _currentQty > 0
+                                  ? Text('+$_currentQty pcs')
+                                  : null,
+                              onChanged: (val) {
+                                setModalState(() {
+                                  if (val == true) {
+                                    tempSelected.add(loc);
+                                  } else {
+                                    tempSelected.remove(loc);
+                                  }
+                                });
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, tempSelected),
+                        child: Text(
+                          'Done (${tempSelected.length} Locations)',
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+
+    if (confirmed != null) {
+      setState(() {
+        _pickedLocations
+          ..clear()
+          ..addAll(confirmed);
+        if (_pickedLocations.isNotEmpty) {
+          _selectedLocation = _pickedLocations.first;
+        }
+      });
+    }
+  }
+
+  void _addSelectedLocationsWithSameQty() {
+    final qty = _currentQty;
+    if (qty <= 0) {
+      _showMessage('કૃપા કરીને 0 થી વધુ Pallet Quantity નાખો.');
+      return;
+    }
+
+    if (_pickedLocations.isEmpty) {
+      _addSingleLocationEntry();
+      return;
+    }
+
+    final targets = _pickedLocations.toList();
+    setState(() {
+      for (final loc in targets) {
+        if (_isOverflowLocation(loc)) continue;
+        final existingIdx =
+            _allocations.indexWhere((element) => element.location == loc);
+        if (existingIdx >= 0) {
+          _allocations[existingIdx].qty += qty;
+        } else {
+          _allocations.add(_LocationAllocation(location: loc, qty: qty));
+        }
+      }
+      _pickedLocations.clear();
+    });
+
+    _showMessage(
+      '${targets.length} Locations માં દરેકમાં $qty pcs ઉમેરાઈ ગયા.',
+    );
+  }
+
+  void _removeAllocation(int index) {
+    setState(() {
+      _allocations.removeAt(index);
+    });
+  }
+  Future<void> _confirmInward() async {
+    if (_isSaving) return;
+
+    if (_selectedSku == null || _selectedSku!.isEmpty) {
+      _showMessage('કૃપા કરીને 2. SKU પસંદ કરો.');
+      return;
+    }
+    if (_selectedBatch == null || _selectedBatch!.isEmpty) {
+      _showMessage('કૃપા કરીને 4. Batch પસંદ કરો.');
+      return;
+    }
+
+    final List<_LocationAllocation> toSave = List.from(_allocations);
+    if (toSave.isEmpty) {
+      if (_currentQty <= 0) {
+        _showMessage('કૃપા કરીને Quantity નાખો.');
+        return;
+      }
+
+      final targets = _pickedLocations.isNotEmpty
+          ? _pickedLocations.toList()
+          : (_selectedLocation != null &&
+                  _selectedLocation!.isNotEmpty &&
+                  !_isOverflowLocation(_selectedLocation!)
+              ? [_selectedLocation!]
+              : <String>[]);
+
+      if (targets.isEmpty) {
+        _showMessage('કૃપા કરીને 5. Location પસંદ કરો.');
+        return;
+      }
+
+      for (final loc in targets) {
+        toSave.add(_LocationAllocation(location: loc, qty: _currentQty));
+      }
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final db = await AppDatabase.instance.database;
+      final now = DateTime.now().toIso8601String();
+      final sku = _selectedSku!;
+      final desc = _descriptionCtrl.text.trim();
+      final batch = _selectedBatch!;
+      final poVendor = _poVendorCtrl.text.trim();
+      final vehicle = _vehicleCtrl.text.trim();
+      final delivery = _deliveryCtrl.text.trim();
+
+      await db.transaction((txn) async {
+        for (final entry in toSave) {
+          final existing = await txn.query(
+            'stock',
+            where: 'room = ? AND sku = ? AND batch = ? AND location = ?',
+            whereArgs: [_selectedRoom, sku, batch, entry.location],
+            limit: 1,
+          );
+
+          if (existing.isNotEmpty) {
+            final row = existing.first;
+            final currentQty =
+                int.tryParse((row['qty'] ?? 0).toString()) ?? 0;
+            await txn.update(
+              'stock',
+              {
+                'qty': currentQty + entry.qty,
+                'description': desc,
+                'updated_at': now,
+              },
+              where: 'id = ?',
+              whereArgs: [row['id']],
+            );
+          } else {
+            await txn.insert('stock', {
+              'room': _selectedRoom,
+              'sku': sku,
+              'description': desc,
+              'batch': batch,
+              'location': entry.location,
+              'qty': entry.qty,
+              'damaged': _isDamaged ? 1 : 0,
+              'po_vendor': poVendor,
+              'vehicle_no': vehicle,
+              'delivery_no': delivery,
+              'updated_at': now,
+            });
+          }
+        }
+      });
+
+      final totalSaved =
+          toSave.fold<int>(0, (sum, item) => sum + item.qty);
+      final locCount = toSave.length;
+
+      setState(() {
+        _allocations.clear();
+        _pickedLocations.clear();
+        _isDamaged = false;
+      });
+
+      await _loadInitialData();
+      _showMessage(
+        '$locCount Locations માં કુલ $totalSaved pcs સફળતાપૂર્વક સેવ થયા.',
+      );
+    } catch (e) {
+      _showMessage('સેવ કરવામાં ભૂલ આવી: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  void _showMessage(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg)),
+    );
+  }
+
+  InputDecoration _boxDecoration(String label, {Widget? prefixIcon}) {
+    return InputDecoration(
+      labelText: label,
+      prefixIcon: prefixIcon,
+      filled: true,
+      fillColor: Theme.of(context).colorScheme.surface,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    );
+  }
   @override
   Widget build(BuildContext context) {
-    final q = l4C.text.trim().toUpperCase();
-    final filtered = q.isEmpty ? skus : skus.where((s) => s.toUpperCase().contains(q)).toList();
-    if (selSku != null && !filtered.contains(selSku)) filtered.insert(0, selSku!);
-    final bl = selSku == null ? <String>[] : (bats[selSku!] ?? <String>[]);
-    final bdr = OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.grey.shade300));
-    final card = BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade200));
-    const roomItems = [DropdownMenuItem(value: 'CR1', child: Text('CR1')), DropdownMenuItem(value: 'CR2', child: Text('CR2')), DropdownMenuItem(value: 'D1', child: Text('DRY'))];
+    final cs = Theme.of(context).colorScheme;
+    final totalPcs = _grandTotalQty;
+    final selectedCount = _pickedLocations.length;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F6F6),
-      appBar: AppBar(backgroundColor: Colors.white, foregroundColor: const Color(0xFF132A2E), elevation: 0, title: const Text('JR WMS // Stock Inward', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
-      body: ListView(padding: const EdgeInsets.all(14), children: [
-        TextField(controller: poC, decoration: InputDecoration(filled: true, fillColor: Colors.white, prefixIcon: const Icon(Icons.receipt_long_outlined), hintText: 'PO-884021 // Vendor Name', border: bdr, enabledBorder: bdr, isDense: true)),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: TextField(controller: vehC, decoration: InputDecoration(filled: true, fillColor: Colors.white, labelText: 'Vehicle Number', border: bdr, enabledBorder: bdr, isDense: true))),
-          const SizedBox(width: 8),
-          Expanded(child: TextField(controller: delC, decoration: InputDecoration(filled: true, fillColor: Colors.white, labelText: 'Delivery Number', border: bdr, enabledBorder: bdr, isDense: true))),
-        ]),
-        const SizedBox(height: 10),
-        DropdownButtonFormField<String>(value: rm, decoration: InputDecoration(filled: true, fillColor: Colors.white, labelText: '1. Room (CR1 / CR2 / DRY)', border: bdr, enabledBorder: bdr, isDense: true), items: roomItems, onChanged: (v) { if (v != null) { rm = v; loadLocs(); } }),
-        const SizedBox(height: 10),
-        TextField(controller: l4C, onChanged: (_) => setState(() {}), decoration: InputDecoration(filled: true, fillColor: Colors.white, prefixIcon: const Icon(Icons.qr_code_2), hintText: 'Search SKU / Last 4 Digits', border: bdr, enabledBorder: bdr, isDense: true)),
-        const SizedBox(height: 10),
-        Container(padding: const EdgeInsets.all(12), decoration: card, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          DropdownButtonFormField<String>(value: selSku, isExpanded: true, decoration: const InputDecoration(labelText: '2. SKU', border: OutlineInputBorder(), isDense: true), items: filtered.map((s) => DropdownMenuItem(value: s, child: Text(s, style: const TextStyle(fontWeight: FontWeight.w700)))).toList(), onChanged: (v) => setState(() { selSku = v; _syncBat(); })),
-          const SizedBox(height: 8),
-          TextFormField(key: ValueKey('inw_dsc_${selSku ?? ''}'), initialValue: selSku == null ? '' : (descs[selSku!] ?? ''), readOnly: true, enabled: false, decoration: const InputDecoration(labelText: '3. Description', border: OutlineInputBorder(), isDense: true)),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<String>(value: customBat ? newBat : (bl.contains(selBat) ? selBat : null), isExpanded: true, decoration: const InputDecoration(labelText: '4. Batch', border: OutlineInputBorder(), isDense: true), items: [...bl.map((x) => DropdownMenuItem<String>(value: x, child: Text(x))), const DropdownMenuItem<String>(value: newBat, child: Text('+ નવો Batch ટાઇપ કરો'))], onChanged: (v) => setState(() { if (v == newBat) { customBat = true; } else { customBat = false; selBat = v; } })),
-          if (customBat) ...[const SizedBox(height: 8), TextField(controller: nbC, decoration: const InputDecoration(labelText: 'નવો Batch નંબર લખો', border: OutlineInputBorder(), isDense: true))],
-        ])),
-        const SizedBox(height: 10),
-        DropdownButtonFormField<String>(value: selLoc, isExpanded: true, decoration: InputDecoration(filled: true, fillColor: Colors.white, labelText: '5. Location (${locs.length})', border: bdr, enabledBorder: bdr, isDense: true), items: locs.map((l) => DropdownMenuItem(value: l, child: Text(l))).toList(), onChanged: (v) => setState(() => selLoc = v)),
-        const SizedBox(height: 10),
-        Container(padding: const EdgeInsets.all(12), decoration: card, child: Row(children: [
-          IconButton.outlined(onPressed: () => stepQty(-1), icon: const Icon(Icons.remove)),
-          Expanded(child: TextField(controller: qtyC, textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800), keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Received Quantity', border: OutlineInputBorder(), isDense: true))),
-          IconButton.outlined(onPressed: () => stepQty(1), icon: const Icon(Icons.add)),
-        ])),
-        const SizedBox(height: 10),
-        Container(decoration: card, child: SwitchListTile(title: const Text('Damaged / Defective Items', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)), value: damaged, activeThumbColor: brandTeal, onChanged: (v) => setState(() => damaged = v))),
-        const SizedBox(height: 14),
-        FilledButton(style: FilledButton.styleFrom(backgroundColor: brandTeal, minimumSize: const Size.fromHeight(48)), onPressed: busy ? null : confirmInward, child: Text('Confirm Inward (${qtyC.text.trim()} pcs) →', style: const TextStyle(fontWeight: FontWeight.w700))),
-      ]),
+      appBar: AppBar(
+        title: const Text('JR WMS // Stock Inward'),
+      ),
+      body: SafeArea(
+        child: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _poVendorCtrl,
+                            decoration: _boxDecoration(
+                              'PO-884021 // Vendor Name',
+                              prefixIcon: const Icon(Icons.receipt_long),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _vehicleCtrl,
+                                  decoration: _boxDecoration('Vehicle Number'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: _deliveryCtrl,
+                                  decoration: _boxDecoration('Delivery Number'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            value: _selectedRoom,
+                            decoration:
+                                _boxDecoration('1. Room (CR1 / CR2 / DRY)'),
+                            items: _rooms
+                                .map(
+                                  (room) => DropdownMenuItem(
+                                    value: room,
+                                    child: Text(room),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() {
+                                _selectedRoom = value;
+                                _pickedLocations.clear();
+                                _allocations.clear();
+                                _applyRoomFilter();
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _skuSearchCtrl,
+                            decoration: _boxDecoration(
+                              'Search SKU / Last 4 Digits',
+                              prefixIcon: const Icon(Icons.qr_code_scanner),
+                            ),
+                            onChanged: (_) {
+                              setState(() {
+                                _applyRoomFilter();
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          Card(
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              side: BorderSide(color: cs.outlineVariant),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  DropdownButtonFormField<String>(
+                                    value: _selectedSku,
+                                    isExpanded: true,
+                                    decoration: _boxDecoration('2. SKU'),
+                                    items: _filteredSkus
+                                        .map(
+                                          (sku) => DropdownMenuItem(
+                                            value: sku,
+                                            child: Text(sku),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (value) {
+                                      setState(() {
+                                        _selectedSku = value;
+                                        _allocations.clear();
+                                        _syncSkuDetails();
+                                      });
+                                    },
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextField(
+                                    controller: _descriptionCtrl,
+                                    readOnly: true,
+                                    decoration:
+                                        _boxDecoration('3. Description'),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  DropdownButtonFormField<String>(
+                                    value: _selectedBatch,
+                                    isExpanded: true,
+                                    decoration: _boxDecoration('4. Batch'),
+                                    items: _batches
+                                        .map(
+                                          (batch) => DropdownMenuItem(
+                                            value: batch,
+                                            child: Text(batch),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (value) {
+                                      setState(() {
+                                        _selectedBatch = value;
+                                        _allocations.clear();
+                                      });
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            value: _selectedLocation,
+                            isExpanded: true,
+                            decoration: _boxDecoration(
+                              '5. Location (${_locations.length})',
+                            ),
+                            items: _locations
+                                .map(
+                                  (loc) => DropdownMenuItem(
+                                    value: loc,
+                                    child: Text(loc),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (value) {
+                              setState(() {
+                                _selectedLocation = value;
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: _openMultiLocationPicker,
+                            icon: const Icon(Icons.checklist_rounded),
+                            label: Text(
+                              selectedCount == 0
+                                  ? 'Multi-Select Locations (${_locations.length})'
+                                  : 'Selected: $selectedCount Locations (બદલો)',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
+                          if (_pickedLocations.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: _pickedLocations.map((loc) {
+                                return InputChip(
+                                  label: Text(loc),
+                                  onDeleted: () {
+                                    setState(() {
+                                      _pickedLocations.remove(loc);
+                                    });
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              IconButton.outlined(
+                                onPressed: () => _stepQty(-1),
+                                icon: const Icon(Icons.remove),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: _qtyCtrl,
+                                  textAlign: TextAlign.center,
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  decoration: _boxDecoration(
+                                    'Received / Pallet Quantity',
+                                  ),
+                                  onChanged: (_) => setState(() {}),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              IconButton.outlined(
+                                onPressed: () => _stepQty(1),
+                                icon: const Icon(Icons.add),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: _addSingleLocationEntry,
+                            icon: const Icon(Icons.add_location_alt_outlined),
+                            label: Text(
+                              '+ Add Location Qty (${_selectedLocation ?? '-'} : $_currentQty pcs)',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          FilledButton.tonalIcon(
+                            onPressed: _addSelectedLocationsWithSameQty,
+                            icon: const Icon(Icons.library_add_check_outlined),
+                            label: Text(
+                              selectedCount > 0
+                                  ? 'Add $selectedCount Locations × $_currentQty pcs ($_previewMultiQty pcs)'
+                                  : 'Add Multi Locations × $_currentQty pcs',
+                            ),
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
+                          if (_allocations.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(color: cs.primary),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Text(
+                                      'Added Locations (${_allocations.length}) • Total: $_addedTotalQty pcs',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: cs.primary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    ...List.generate(_allocations.length, (i) {
+                                      final item = _allocations[i];
+                                      return ListTile(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: CircleAvatar(
+                                          radius: 13,
+                                          child: Text(
+                                            '${i + 1}',
+                                            style:
+                                                const TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                        title: Text(
+                                          item.location,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '${item.qty} pcs',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.delete_outline,
+                                                size: 20,
+                                              ),
+                                              onPressed: () =>
+                                                  _removeAllocation(i),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: cs.outlineVariant),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Damaged / Defective Items',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                                Switch(
+                                  value: _isDamaged,
+                                  onChanged: (val) {
+                                    setState(() => _isDamaged = val);
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: FilledButton(
+                        onPressed: _isSaving ? null : _confirmInward,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                        child: Text(
+                          _isSaving
+                              ? 'Saving...'
+                              : 'Confirm Inward ($totalPcs pcs) →',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }
