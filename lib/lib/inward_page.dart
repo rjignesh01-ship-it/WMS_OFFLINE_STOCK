@@ -83,9 +83,19 @@ class _InwardPageState extends State<InwardPage> {
   Future<void> _loadInitialData() async {
     setState(() => _isLoading = true);
     try {
-      final db = await AppDatabase.instance.database;
-      final rows = await db.query('stock');
-      _allSkuRows = rows;
+            final db = await Db.get;
+      final rawRows = await db.query('s');
+      _allSkuRows = rawRows.map((r) {
+        final rm = (r['rm'] ?? '').toString();
+        return <String, dynamic>{
+          'room': normRoom(rm) == 'D1' ? 'DRY' : normRoom(rm),
+          'sku': (r['sku'] ?? '').toString(),
+          'description': (r['dsc'] ?? '').toString(),
+          'batch': (r['bat'] ?? '').toString(),
+          'location': (r['loc'] ?? '').toString(),
+          'qty': r['qty'] ?? 0,
+        };
+      }).toList();
       _applyRoomFilter();
     } catch (_) {
       _allSkuRows = [];
@@ -442,56 +452,47 @@ class _InwardPageState extends State<InwardPage> {
 
     setState(() => _isSaving = true);
     try {
-      final db = await AppDatabase.instance.database;
-      final now = DateTime.now().toIso8601String();
+           final db = await Db.get;
+      final dbRoom = _selectedRoom == 'DRY' ? 'D1' : _selectedRoom;
       final sku = _selectedSku!;
       final desc = _descriptionCtrl.text.trim();
       final batch = _selectedBatch!;
-      final poVendor = _poVendorCtrl.text.trim();
-      final vehicle = _vehicleCtrl.text.trim();
-      final delivery = _deliveryCtrl.text.trim();
 
       await db.transaction((txn) async {
         for (final entry in toSave) {
           final existing = await txn.query(
-            'stock',
-            where: 'room = ? AND sku = ? AND batch = ? AND location = ?',
-            whereArgs: [_selectedRoom, sku, batch, entry.location],
+            's',
+            where: 'rm = ? AND sku = ? AND bat = ? AND loc = ?',
+            whereArgs: [dbRoom, sku, batch, entry.location],
             limit: 1,
           );
 
           if (existing.isNotEmpty) {
             final row = existing.first;
             final currentQty =
-                int.tryParse((row['qty'] ?? 0).toString()) ?? 0;
+                (double.tryParse((row['qty'] ?? 0).toString()) ?? 0).round();
             await txn.update(
-              'stock',
+              's',
               {
                 'qty': currentQty + entry.qty,
-                'description': desc,
-                'updated_at': now,
+                'dsc': desc,
               },
               where: 'id = ?',
               whereArgs: [row['id']],
             );
           } else {
-            await txn.insert('stock', {
-              'room': _selectedRoom,
+            await txn.insert('s', {
+              'rm': dbRoom,
+              'fl': '',
+              'loc': entry.location,
               'sku': sku,
-              'description': desc,
-              'batch': batch,
-              'location': entry.location,
+              'dsc': desc,
+              'bat': batch,
               'qty': entry.qty,
-              'damaged': _isDamaged ? 1 : 0,
-              'po_vendor': poVendor,
-              'vehicle_no': vehicle,
-              'delivery_no': delivery,
-              'updated_at': now,
             });
           }
         }
       });
-
       final totalSaved =
           toSave.fold<int>(0, (sum, item) => sum + item.qty);
       final locCount = toSave.length;
@@ -899,13 +900,15 @@ class _InwardPageState extends State<InwardPage> {
                     child: SizedBox(
                       width: double.infinity,
                       height: 52,
-                      child: FilledButton(
+                                           child: FilledButton(
                         onPressed: _isSaving ? null : _confirmInward,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(26),
+                        style: FilledButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(26),
+                          ),
                         ),
                         child: Text(
-                          _isSaving
+                      _isSaving
                               ? 'Saving...'
                               : 'Confirm Inward ($totalPcs pcs) →',
                           style: const TextStyle(
