@@ -72,7 +72,65 @@ class _InwardPageState extends State<InwardPage> {
   bool _isSaving = false;
 
   final List<_LocationAllocation> _allocations = [];
+  final List<_DeliveryLogEntry> _deliveryLogs = [];
 
+  int get _deliveryTotalQty =>
+      _deliveryLogs.fold<int>(0, (sum, item) => sum + item.qty);
+
+  int get _deliveryUniqueSkuCount =>
+      _deliveryLogs.map((e) => e.sku).toSet().length;
+
+  String _csvCell(String raw) {
+    final clean = raw.replaceAll('"', '""');
+    return '"$clean"';
+  }
+
+  Future<void> _downloadDeliveryCsv() async {
+    if (_deliveryLogs.isEmpty) {
+      _showMessage('હજી આ Delivery માં કોઈ SKU સેવ થયો નથી.');
+      return;
+    }
+
+    try {
+      final buf = StringBuffer();
+      buf.writeln(
+        'Time,PO_Vendor,Vehicle,Delivery,Room,SKU,Description,Batch,Location,Qty,Damaged',
+      );
+      for (final item in _deliveryLogs) {
+        buf.writeln([
+          _csvCell(item.time),
+          _csvCell(item.poVendor),
+          _csvCell(item.vehicle),
+          _csvCell(item.delivery),
+          _csvCell(item.room),
+          _csvCell(item.sku),
+          _csvCell(item.description),
+          _csvCell(item.batch),
+          _csvCell(item.location),
+          item.qty.toString(),
+          item.damaged ? 'YES' : 'NO',
+        ].join(','));
+      }
+      buf.writeln(',,,,,,,,,$_deliveryTotalQty,TOTAL');
+
+      final rawDel = _deliveryCtrl.text.trim().isNotEmpty
+          ? _deliveryCtrl.text.trim()
+          : 'DELIVERY';
+      final safeDel = rawDel.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = 'INWARD_${safeDel}_$stamp.csv';
+
+      final downloadDir = Directory('/storage/emulated/0/Download');
+      final targetDir =
+          await downloadDir.exists() ? downloadDir : Directory.systemTemp;
+      final file = File('${targetDir.path}/$fileName');
+      await file.writeAsString(buf.toString());
+
+      _showMessage('Download થઈ ગઈ: ${file.path}');
+    } catch (e) {
+      _showMessage('Download કરવામાં ભૂલ આવી: $e');
+    }
+  }
   @override
   void initState() {
     super.initState();
@@ -524,14 +582,35 @@ class _InwardPageState extends State<InwardPage> {
       final totalSaved =
           toSave.fold<int>(0, (sum, item) => sum + item.qty);
       final locCount = toSave.length;
+      final nowStr = DateTime.now().toIso8601String();
+      final poVendorText = _poVendorCtrl.text.trim();
+      final vehicleText = _vehicleCtrl.text.trim();
+      final deliveryText = _deliveryCtrl.text.trim();
+      final damagedFlag = _isDamaged;
 
       setState(() {
+        for (final entry in toSave) {
+          _deliveryLogs.add(
+            _DeliveryLogEntry(
+              time: nowStr,
+              poVendor: poVendorText,
+              vehicle: vehicleText,
+              delivery: deliveryText,
+              room: _selectedRoom,
+              sku: sku,
+              description: desc,
+              batch: batch,
+              location: entry.location,
+              qty: entry.qty,
+              damaged: damagedFlag,
+            ),
+          );
+        }
         _allocations.clear();
         _pickedLocations.clear();
         _isDamaged = false;
       });
-
-      await _loadInitialData();
+         await _loadInitialData();
       _showMessage(
         '$locCount Locations માં કુલ $totalSaved pcs સફળતાપૂર્વક સેવ થયા.',
       );
@@ -570,9 +649,17 @@ class _InwardPageState extends State<InwardPage> {
     final selectedCount = _pickedLocations.length;
 
     return Scaffold(
-      appBar: AppBar(
+           appBar: AppBar(
         title: const Text('JR WMS // Stock Inward'),
+        actions: [
+          IconButton(
+            tooltip: 'Download Delivery CSV',
+            onPressed: _downloadDeliveryCsv,
+            icon: const Icon(Icons.download_rounded),
+          ),
+        ],
       ),
+
       body: SafeArea(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
@@ -919,6 +1006,73 @@ class _InwardPageState extends State<InwardPage> {
                               ],
                             ),
                           ),
+                                                    if (_deliveryLogs.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(color: cs.primary),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Delivery Total: $_deliveryTotalQty pcs',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold,
+                                            color: cs.primary,
+                                          ),
+                                        ),
+                                        Text(
+                                          'SKUs: $_deliveryUniqueSkuCount | Entries: ${_deliveryLogs.length}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    ...List.generate(_deliveryLogs.length, (i) {
+                                      final log = _deliveryLogs[i];
+                                      return ListTile(
+                                        dense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                        title: Text(
+                                          '${log.sku} • ${log.batch} • ${log.location}',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        subtitle: log.description.isNotEmpty
+                                            ? Text(
+                                                log.description,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              )
+                                            : null,
+                                        trailing: Text(
+                                          '${log.qty} pcs',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
