@@ -914,22 +914,81 @@ class _InwardPageState extends State<InwardPage> {
                                         _boxDecoration('3. Description'),
                                   ),
                                   const SizedBox(height: 12),
-                                  DropdownButtonFormField<String>(
-                                    value: _selectedBatch,
+                                                                   DropdownButtonFormField<String>(
+                                    value: _batches.contains(_selectedBatch)
+                                        ? _selectedBatch
+                                        : null,
                                     isExpanded: true,
                                     decoration: _boxDecoration('4. Batch'),
-                                    items: _batches
-                                        .map(
-                                          (batch) => DropdownMenuItem(
-                                            value: batch,
-                                            child: Text(batch),
+                                    items: [
+                                      const DropdownMenuItem<String>(
+                                        value: '__NEW_BATCH__',
+                                        child: Text(
+                                          '+ New Batch Create',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
                                           ),
-                                        )
-                                        .toList(),
-                                    onChanged: (value) {
+                                        ),
+                                      ),
+                                      ..._batches.map(
+                                        (batch) => DropdownMenuItem<String>(
+                                          value: batch,
+                                          child: Text(batch),
+                                        ),
+                                      ),
+                                    ],
+                                    onChanged: (value) async {
+                                      if (value == '__NEW_BATCH__') {
+                                        final ctrl = TextEditingController();
+                                        final added = await showDialog<String>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: const Text('New Batch બનાવો'),
+                                            content: TextField(
+                                              controller: ctrl,
+                                              autofocus: true,
+                                              textCapitalization:
+                                                  TextCapitalization.characters,
+                                              decoration: const InputDecoration(
+                                                hintText: 'નવો Batch નંબર લખો',
+                                                border: OutlineInputBorder(),
+                                              ),
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              FilledButton(
+                                                onPressed: () {
+                                                  final val = ctrl.text
+                                                      .trim()
+                                                      .toUpperCase();
+                                                  if (val.isNotEmpty) {
+                                                    Navigator.pop(ctx, val);
+                                                  }
+                                                },
+                                                child: const Text('Add'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        ctrl.dispose();
+                                        if (added != null &&
+                                            added.isNotEmpty &&
+                                            mounted) {
+                                          setState(() {
+                                            if (!_batches.contains(added)) {
+                                              _batches.insert(0, added);
+                                            }
+                                            _selectedBatch = added;
+                                          });
+                                        }
+                                        return;
+                                      }
                                       setState(() {
                                         _selectedBatch = value;
-                                        
                                       });
                                     },
                                   ),
