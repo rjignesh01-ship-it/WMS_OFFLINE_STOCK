@@ -344,7 +344,7 @@ class _InwardPageState extends State<InwardPage> {
     _syncLocations(roomRows);
   }
 
-  void _syncSkuDetails() {
+   void _syncSkuDetails() {
     if (_selectedSku == null) {
       _descriptionCtrl.text = '';
       _batches = [];
@@ -369,11 +369,24 @@ class _InwardPageState extends State<InwardPage> {
       }
     }
 
+    // નવો બનાવેલો Batch (જે હજી DB માં ન હોય) તેને પણ સાચવી રાખો
+    if (_selectedBatch != null && _selectedBatch!.trim().isNotEmpty) {
+      batchSet.add(_selectedBatch!.trim());
+    }
+    for (final log in _deliveryLogs) {
+      if (log.room == _selectedRoom &&
+          log.sku == _selectedSku &&
+          log.batch.trim().isNotEmpty) {
+        batchSet.add(log.batch.trim());
+      }
+    }
+
     _descriptionCtrl.text = desc;
     _batches = batchSet.toList()..sort();
     if (_selectedBatch == null || !_batches.contains(_selectedBatch)) {
       _selectedBatch = _batches.isNotEmpty ? _batches.first : null;
     }
+  }
   }
 
   void _syncLocations(List<Map<String, dynamic>> roomRows) {
