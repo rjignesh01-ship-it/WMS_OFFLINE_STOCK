@@ -160,14 +160,21 @@ class _InwardPageState extends State<InwardPage> {
     });
   }
 
-  Future<void> _finishCurrentGrn() async {
-    final currentVehicle = _vehicleCtrl.text.trim();
-    final currentDelivery = _deliveryCtrl.text.trim();
+   Future<void> _finishCurrentGrn() async {
+    if (_isSaving) return;
 
+    if (_allocations.isNotEmpty) {
+      await _confirmInward();
+    }
+
+    await _loadSavedGrnLogs();
     if (_deliveryLogs.isEmpty) {
-      _showMessage('Finish GRN કરવા માટે હજી કોઈ એન્ટ્રી સેવ થઈ નથી.');
+      _showMessage('Finish GRN કરવા માટે ઓછામાં ઓછી 1 એન્ટ્રી ઉમેરો.');
       return;
     }
+
+    final currentVehicle = _vehicleCtrl.text.trim();
+    final currentDelivery = _deliveryCtrl.text.trim();
 
     await _ensureGrnTable();
     final db = await Db.get;
@@ -192,7 +199,6 @@ class _InwardPageState extends State<InwardPage> {
       'GRN પૂર્ણ થયું (Vehicle: ${currentVehicle.isEmpty ? '-' : currentVehicle}, Delivery: ${currentDelivery.isEmpty ? '-' : currentDelivery}). જૂનો ડેટા સુરક્ષિત છે; હવે નવું Vehicle શરૂ કરો.',
     );
   }
-
   Future<void> _downloadDeliveryCsv() async {
     await _loadSavedGrnLogs();
     if (_deliveryLogs.isEmpty) {
@@ -850,7 +856,7 @@ class _InwardPageState extends State<InwardPage> {
                               setState(() {
                                 _selectedRoom = value;
                                 _pickedLocations.clear();
-                                _allocations.clear();
+                            
                                 _applyRoomFilter();
                               });
                             },
@@ -895,7 +901,7 @@ class _InwardPageState extends State<InwardPage> {
                                     onChanged: (value) {
                                       setState(() {
                                         _selectedSku = value;
-                                        _allocations.clear();
+                                       
                                         _syncSkuDetails();
                                       });
                                     },
@@ -923,7 +929,7 @@ class _InwardPageState extends State<InwardPage> {
                                     onChanged: (value) {
                                       setState(() {
                                         _selectedBatch = value;
-                                        _allocations.clear();
+                                        
                                       });
                                     },
                                   ),
