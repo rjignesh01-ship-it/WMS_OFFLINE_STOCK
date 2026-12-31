@@ -387,8 +387,7 @@ class _InwardPageState extends State<InwardPage> {
       _selectedBatch = _batches.isNotEmpty ? _batches.first : null;
     }
   }
-  }
-
+ 
   void _syncLocations(List<Map<String, dynamic>> roomRows) {
     final locSet = <String>{};
     for (final r in roomRows) {
