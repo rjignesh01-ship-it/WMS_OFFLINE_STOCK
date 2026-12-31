@@ -85,9 +85,118 @@ class _InwardPageState extends State<InwardPage> {
     return '"$clean"';
   }
 
-  Future<void> _downloadDeliveryCsv() async {
+   Future<void> _ensureGrnTable() async {
+    final db = await Db.get;
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS inward_grn_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        time TEXT,
+        po_vendor TEXT,
+        vehicle TEXT,
+        delivery TEXT,
+        room TEXT,
+        sku TEXT,
+        description TEXT,
+        batch TEXT,
+        location TEXT,
+        qty INTEGER,
+        damaged INTEGER,
+        grn_finished INTEGER DEFAULT 0
+      )
+    ''');
+  }
+
+  Future<void> _loadSavedGrnLogs() async {
+    try {
+      await _ensureGrnTable();
+      final db = await Db.get;
+      final rows = await db.query('inward_grn_logs', orderBy: 'id ASC');
+      if (!mounted) return;
+      setState(() {
+        _deliveryLogs
+          ..clear()
+          ..addAll(
+            rows.map(
+              (r) => _DeliveryLogEntry(
+                time: (r['time'] ?? '').toString(),
+                poVendor: (r['po_vendor'] ?? '').toString(),
+                vehicle: (r['vehicle'] ?? '').toString(),
+                delivery: (r['delivery'] ?? '').toString(),
+                room: (r['room'] ?? '').toString(),
+                sku: (r['sku'] ?? '').toString(),
+                description: (r['description'] ?? '').toString(),
+                batch: (r['batch'] ?? '').toString(),
+                location: (r['location'] ?? '').toString(),
+                qty: int.tryParse((r['qty'] ?? 0).toString()) ?? 0,
+                damaged: (r['damaged'] ?? 0) == 1,
+              ),
+            ),
+          );
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveEntriesToGrnTable(List<_DeliveryLogEntry> entries) async {
+    if (entries.isEmpty) return;
+    await _ensureGrnTable();
+    final db = await Db.get;
+    await db.transaction((txn) async {
+      for (final e in entries) {
+        await txn.insert('inward_grn_logs', {
+          'time': e.time,
+          'po_vendor': e.poVendor,
+          'vehicle': e.vehicle,
+          'delivery': e.delivery,
+          'room': e.room,
+          'sku': e.sku,
+          'description': e.description,
+          'batch': e.batch,
+          'location': e.location,
+          'qty': e.qty,
+          'damaged': e.damaged ? 1 : 0,
+          'grn_finished': 0,
+        });
+      }
+    });
+  }
+
+  Future<void> _finishCurrentGrn() async {
+    final currentVehicle = _vehicleCtrl.text.trim();
+    final currentDelivery = _deliveryCtrl.text.trim();
+
     if (_deliveryLogs.isEmpty) {
-      _showMessage('હજી આ Delivery માં કોઈ SKU સેવ થયો નથી.');
+      _showMessage('Finish GRN કરવા માટે હજી કોઈ એન્ટ્રી સેવ થઈ નથી.');
+      return;
+    }
+
+    await _ensureGrnTable();
+    final db = await Db.get;
+    await db.update(
+      'inward_grn_logs',
+      {'grn_finished': 1},
+      where: 'vehicle = ? AND delivery = ?',
+      whereArgs: [currentVehicle, currentDelivery],
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _poVendorCtrl.clear();
+      _vehicleCtrl.clear();
+      _deliveryCtrl.clear();
+      _allocations.clear();
+      _pickedLocations.clear();
+      _isDamaged = false;
+    });
+
+    _showMessage(
+      'GRN પૂર્ણ થયું (Vehicle: ${currentVehicle.isEmpty ? '-' : currentVehicle}, Delivery: ${currentDelivery.isEmpty ? '-' : currentDelivery}). જૂનો ડેટા સુરક્ષિત છે; હવે નવું Vehicle શરૂ કરો.',
+    );
+  }
+
+  Future<void> _downloadDeliveryCsv() async {
+    await _loadSavedGrnLogs();
+    if (_deliveryLogs.isEmpty) {
+      _showMessage('ડાઉનલોડ કરવા માટે કોઈ Inward GRN ડેટા નથી.');
       return;
     }
 
@@ -113,28 +222,33 @@ class _InwardPageState extends State<InwardPage> {
       }
       buf.writeln(',,,,,,,,,$_deliveryTotalQty,TOTAL');
 
-      final rawDel = _deliveryCtrl.text.trim().isNotEmpty
-          ? _deliveryCtrl.text.trim()
-          : 'DELIVERY';
-      final safeDel = rawDel.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final fileName = 'INWARD_${safeDel}_$stamp.csv';
-
+      final fileName = 'INWARD_ALL_GRN_$stamp.csv';
       final downloadDir = Directory('/storage/emulated/0/Download');
       final targetDir =
           await downloadDir.exists() ? downloadDir : Directory.systemTemp;
       final file = File('${targetDir.path}/$fileName');
       await file.writeAsString(buf.toString());
 
-      _showMessage('Download થઈ ગઈ: ${file.path}');
+      await _ensureGrnTable();
+      final db = await Db.get;
+      await db.delete('inward_grn_logs');
+
+      if (!mounted) return;
+      setState(() {
+        _deliveryLogs.clear();
+      });
+
+      _showMessage('Download થઈ ગઈ અને GRN યાદી સાફ થઈ: ${file.path}');
     } catch (e) {
-      _showMessage('Download કરવામાં ભૂલ આવી: $e');
+      _showMessage('Download કરવામાં ભૂલ આવી (ડેટા સુરક્ષિત છે): $e');
     }
   }
-  @override
+    @override
   void initState() {
     super.initState();
     _loadInitialData();
+        _loadSavedGrnLogs();
   }
 
   @override
@@ -610,6 +724,24 @@ class _InwardPageState extends State<InwardPage> {
         _pickedLocations.clear();
         _isDamaged = false;
       });
+            final addedEntries = toSave
+          .map(
+            (entry) => _DeliveryLogEntry(
+              time: nowStr,
+              poVendor: poVendorText,
+              vehicle: vehicleText,
+              delivery: deliveryText,
+              room: _selectedRoom,
+              sku: sku,
+              description: desc,
+              batch: batch,
+              location: entry.location,
+              qty: entry.qty,
+              damaged: damagedFlag,
+            ),
+          )
+          .toList();
+      await _saveEntriesToGrnTable(addedEntries);
          await _loadInitialData();
       _showMessage(
         '$locCount Locations માં કુલ $totalSaved pcs સફળતાપૂર્વક સેવ થયા.',
@@ -649,17 +781,21 @@ class _InwardPageState extends State<InwardPage> {
     final selectedCount = _pickedLocations.length;
 
     return Scaffold(
-           appBar: AppBar(
+               appBar: AppBar(
         title: const Text('JR WMS // Stock Inward'),
         actions: [
           IconButton(
-            tooltip: 'Download Delivery CSV',
+            tooltip: 'Download All GRN CSV',
             onPressed: _downloadDeliveryCsv,
             icon: const Icon(Icons.download_rounded),
           ),
+          TextButton.icon(
+            onPressed: _deliveryLogs.isEmpty ? null : _finishCurrentGrn,
+            icon: const Icon(Icons.done_all_rounded, size: 18),
+            label: const Text('Finish GRN'),
+          ),
         ],
       ),
-
       body: SafeArea(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
