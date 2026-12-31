@@ -796,7 +796,7 @@ class _InwardPageState extends State<InwardPage> {
             icon: const Icon(Icons.download_rounded),
           ),
           TextButton.icon(
-            onPressed: _deliveryLogs.isEmpty ? null : _finishCurrentGrn,
+                      onPressed: _finishCurrentGrn,
             icon: const Icon(Icons.done_all_rounded, size: 18),
             label: const Text('Finish GRN'),
           ),
